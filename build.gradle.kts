@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "me.aymanisam"
-version = "1.9.1-beta"
+version = "1.9.1"
 val spigotAPIVersion = "1.20"
 
 repositories {
