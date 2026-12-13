@@ -5,6 +5,7 @@ import org.bukkit.Chunk;
 import org.bukkit.World;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.joml.Vector2i;
 
 import java.io.File;
 import java.io.IOException;
@@ -71,21 +72,21 @@ public class ArenaHandler {
         }
     }
 
-    private List<Chunk> getChunksToLoadOrUnload(World world) {
-        List<Chunk> chunks = new ArrayList<>();
+    public List<Vector2i> getChunkCoordsToLoadOrUnload(World world) {
+        List<Vector2i> coords = new ArrayList<>();
 
         arenaConfig = (YamlConfiguration) getArenaConfig(world);
 
         if (arenaConfig == null) {
             plugin.getLogger().log(Level.SEVERE, "Arena config is not initialized properly for world" + world.getName());
-            return chunks;
+            return coords;
         }
 
         String worldName = arenaConfig.getString("region.world");
 
         if (worldName == null) {
             plugin.getLogger().log(Level.SEVERE, "World name is not specified in the arena config for world: " + world.getName());
-            return chunks;
+            return coords;
         }
 
         double pos1x = arenaConfig.getDouble("region.pos1.x");
@@ -105,11 +106,17 @@ public class ArenaHandler {
 
         for (int chunkX = minChunkX; chunkX <= maxChunkX; chunkX++) {
             for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; chunkZ++) {
-                chunks.add(world.getChunkAt(chunkX, chunkZ));
+                coords.add(new Vector2i(chunkX, chunkZ));
             }
         }
 
-        return chunks;
+        return coords;
+    }
+
+    public List<Chunk> getChunksToLoadOrUnload(World world) {
+        return getChunkCoordsToLoadOrUnload(world).stream()
+            .map(coords -> world.getChunkAt(coords.x(), coords.y()))
+            .toList();
     }
 
     public void loadChunks(World world) {
