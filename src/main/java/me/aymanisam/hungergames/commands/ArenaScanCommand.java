@@ -3,10 +3,7 @@ package me.aymanisam.hungergames.commands;
 import me.aymanisam.hungergames.HungerGames;
 import me.aymanisam.hungergames.handlers.ArenaHandler;
 import me.aymanisam.hungergames.handlers.LangHandler;
-import org.bukkit.Chunk;
-import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.World;
+import org.bukkit.*;
 import org.bukkit.block.Barrel;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.Chest;
@@ -16,12 +13,14 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitRunnable;
 import org.jetbrains.annotations.NotNull;
+import org.joml.Vector2i;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import static me.aymanisam.hungergames.HungerGames.hgWorldNames;
@@ -39,11 +38,7 @@ public class ArenaScanCommand implements CommandExecutor {
 
     @Override
     public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, String[] args) {
-        Player player = null;
-
-        if (sender instanceof Player) {
-            player = ((Player) sender);
-        }
+        Player player = sender instanceof Player ? (Player) sender : null;
 
         if (player != null && !sender.hasPermission("hungergames.scanarena")) {
             sender.sendMessage(langHandler.getMessage((Player) sender, "no-permission"));
@@ -80,51 +75,116 @@ public class ArenaScanCommand implements CommandExecutor {
             world = player.getWorld();
         }
 
-        arenaHandler.loadChunks(world);
-
-        List<Location> chestLocations = new ArrayList<>();
-        List<Location> barrelLocations = new ArrayList<>();
-        List<Location> trappedChestLocations = new ArrayList<>();
-
-	    assert world != null;
-	    File worldFolder = new File(plugin.getDataFolder() + File.separator + world.getName());
+        assert world != null;
+        File worldFolder = new File(plugin.getDataFolder() + File.separator + world.getName());
         File chestLocationsFile = new File(worldFolder, "chest-locations.yml");
 
-        for (Chunk chunk : world.getLoadedChunks()) {
-            for (BlockState blockState : chunk.getTileEntities()) {
-                if (blockState instanceof Chest) {
-                    Material type = blockState.getType();
-                    if (type == Material.CHEST) {
-                        chestLocations.add(blockState.getLocation());
-                    } else if (type == Material.TRAPPED_CHEST) {
-                        trappedChestLocations.add(blockState.getLocation());
+        sender.sendMessage(langHandler.getMessage(player, "scanarena.started-scan"));
+
+        List<Vector2i> chunks = arenaHandler.getChunkCoordsToLoadOrUnload(world);
+        new ContainerScanner(world, chunks)
+            .onComplete((result) -> {
+                FileConfiguration chestLocationsConfig = new YamlConfiguration();
+                chestLocationsConfig.set("chest-locations", result.chestLocations().stream()
+                    .map(Location::serialize).collect(Collectors.toList()));
+                chestLocationsConfig.set("barrel-locations", result.barrelLocations().stream()
+                    .map(Location::serialize).collect(Collectors.toList()));
+                chestLocationsConfig.set("trapped-chests-locations", result.trappedChestLocations().stream()
+                    .map(Location::serialize).collect(Collectors.toList()));
+
+                try {
+                    chestLocationsConfig.save(chestLocationsFile);
+                    sender.sendMessage(langHandler.getMessage(player, "scanarena.saved-locations"));
+                } catch (IOException e) {
+                    sender.sendMessage(langHandler.getMessage(player, "scanarena.failed-locations"));
+                }
+
+                sender.sendMessage(langHandler.getMessage(player, "scanarena.found-chests", result.chestLocations().size()));
+                sender.sendMessage(langHandler.getMessage(player, "scanarena.found-barrels", result.barrelLocations().size()));
+                sender.sendMessage(langHandler.getMessage(player, "scanarena.found-trapped-chests", result.trappedChestLocations().size()));
+
+                // Sets PVP to false to reduce pre-configuration of plugin
+                world.setPVP(false);
+            })
+            .runTaskTimer(plugin, 0, 1);
+
+        return true;
+    }
+
+    private static final class ContainerScanner extends BukkitRunnable {
+        private final World world;
+        private final Deque<Vector2i> chunks;
+        private final Result result = new Result();
+        private Consumer<Result> onComplete = (ignored) -> {};
+
+        public ContainerScanner(World world, List<Vector2i> chunks) {
+            this.world = world;
+            this.chunks = new ArrayDeque<>(chunks);
+        }
+
+        @Override
+        public void run() {
+            for (int i = 0; i < 64; i++) {
+                if (chunks.isEmpty()) {
+                    cancel();
+                    onComplete.accept(result);
+                    return;
+                }
+
+                Vector2i chunkCoords = chunks.poll();
+                Chunk chunk = world.getChunkAt(chunkCoords.x(), chunkCoords.y());
+                if (!chunk.isLoaded()) {
+                    chunk.load();
+                }
+
+                for (BlockState blockState : chunk.getTileEntities()) {
+                    if (blockState instanceof Chest) {
+                        Material type = blockState.getType();
+                        if (type == Material.CHEST) {
+                            result.addChestLocation(blockState.getLocation());
+                        } else if (type == Material.TRAPPED_CHEST) {
+                            result.addTrappedChestLocation(blockState.getLocation());
+                        }
+                    } else if (blockState instanceof Barrel) {
+                        result.addBarrelLocation(blockState.getLocation());
                     }
-                } else if (blockState instanceof Barrel) {
-                    barrelLocations.add(blockState.getLocation());
                 }
             }
         }
 
-
-        FileConfiguration chestLocationsConfig = new YamlConfiguration();
-        chestLocationsConfig.set("chest-locations", chestLocations.stream().map(Location::serialize).collect(Collectors.toList()));
-        chestLocationsConfig.set("barrel-locations", barrelLocations.stream().map(Location::serialize).collect(Collectors.toList()));
-        chestLocationsConfig.set("trapped-chests-locations", trappedChestLocations.stream().map(Location::serialize).collect(Collectors.toList()));
-
-        try {
-            chestLocationsConfig.save(chestLocationsFile);
-            sender.sendMessage(langHandler.getMessage(player, "scanarena.saved-locations"));
-        } catch (IOException e) {
-            sender.sendMessage(langHandler.getMessage(player, "scanarena.failed-locations"));
+        public ContainerScanner onComplete(Consumer<Result> onComplete) {
+            this.onComplete = onComplete;
+            return this;
         }
 
-        sender.sendMessage(langHandler.getMessage(player, "scanarena.found-chests", chestLocations.size()));
-        sender.sendMessage(langHandler.getMessage(player, "scanarena.found-barrels", barrelLocations.size()));
-        sender.sendMessage(langHandler.getMessage(player, "scanarena.found-trapped-chests", trappedChestLocations.size()));
+        private static final class Result {
+            private final List<Location> chestLocations = new ArrayList<>();
+            private final List<Location> barrelLocations = new ArrayList<>();
+            private final List<Location> trappedChestLocations = new ArrayList<>();
 
-        // Sets PVP to false to reduce pre-configuration of plugin
-        world.setPVP(false);
+            public List<Location> chestLocations() {
+                return chestLocations;
+            }
 
-        return true;
+            public void addChestLocation(Location location) {
+                chestLocations.add(location);
+            }
+
+            public List<Location> barrelLocations() {
+                return barrelLocations;
+            }
+
+            public void addBarrelLocation(Location location) {
+                barrelLocations.add(location);
+            }
+
+            public List<Location> trappedChestLocations() {
+                return trappedChestLocations;
+            }
+
+            public void addTrappedChestLocation(Location location) {
+                trappedChestLocations.add(location);
+            }
+        }
     }
 }

@@ -86,6 +86,7 @@ teleport:
 
 scanarena:
   region-undef: "&cThe area region is not defined in the config."
+  started-scan: "&aScanning has started, please wait..."
   saved-locations: "&aChest locations have been saved."
   failed-locations: "&cCould not save chest locations to file!"
   found-chests: "&aNumber of &bchests&a scanned: &6{0}"
